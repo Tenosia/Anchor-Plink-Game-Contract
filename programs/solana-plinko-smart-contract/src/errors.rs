@@ -17,6 +17,9 @@ pub enum PlinkoError {
     #[msg("Game is paused")]
     GamePaused,
 
+    #[msg("Withdrawals are paused")]
+    WithdrawalsPaused,
+
     #[msg("Only owner can call this function")]
     OnlyOwner,
 

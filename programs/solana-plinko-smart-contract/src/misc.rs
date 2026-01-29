@@ -13,11 +13,7 @@ pub fn get_account_data(account_info: &AccountInfo) -> Result<RandomnessAccountD
 
     let account = RandomnessAccountData::try_deserialize(&mut &account_info.data.borrow()[..])?;
 
-    if false {
-        Err(ProgramError::UninitializedAccount)
-    } else {
-        Ok(account)
-    }
+    Ok(account)
 }
 
 pub fn current_state(randomness: &RandomnessAccountData) -> u64 {

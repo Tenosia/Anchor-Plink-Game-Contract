@@ -16,10 +16,10 @@ pub struct SetPayout<'info> {
     pub authority: Signer<'info>,
 }
 
-pub fn handler(ctx: Context<SetPayout>, payouts: Vec<u64>, bucket_weights: Vec<u64>) -> Result<()> {
+pub fn handler(ctx: Context<SetPayout>, bucket_weights: Vec<u64>, payouts: Vec<u64>) -> Result<()> {
     require!(bucket_weights.len() == payouts.len(), PlinkoError::InvalidLength);
     require!(!bucket_weights.is_empty(), PlinkoError::InvalidLength);
-    require!(bucket_weights.len() <= 100, PlinkoError::InvalidLength);
+    require!(bucket_weights.len() <= 64, PlinkoError::InvalidLength);
 
     for i in 1..bucket_weights.len() {
         require!(bucket_weights[i] > bucket_weights[i - 1], PlinkoError::InvalidBucketIndex);

@@ -12,10 +12,19 @@ pub struct WithdrawFromVault<'info> {
     )]
     pub plinko_status: Account<'info, PlinkoStatus>,
 
+    #[account(
+        mut,
+        seeds = [b"house"],
+        bump,
+        constraint = house.owner == authority.key() @ PlinkoError::OnlyOwner,
+        constraint = !house.withdrawals_pause @ PlinkoError::WithdrawalsPaused
+    )]
+    pub house: Account<'info, House>,
+
     #[account(mut)]
     pub authority: Signer<'info>,
 
-    /// CHECK: This is not dangerous because we don't read or write from this account
+    /// CHECK: Vault PDA; signer seeds validate ownership
     #[account(mut, seeds = [b"vaultseed"], bump)]
     pub vault: AccountInfo<'info>,
 
@@ -24,6 +33,7 @@ pub struct WithdrawFromVault<'info> {
 
 pub fn handler(ctx: Context<WithdrawFromVault>, amount: u64) -> Result<()> {
     require!(ctx.accounts.vault.lamports() >= amount, PlinkoError::InsufficientFunds);
+
     let vault_bump = ctx.bumps.vault;
 
     sol_transfer_with_signer(
@@ -34,7 +44,10 @@ pub fn handler(ctx: Context<WithdrawFromVault>, amount: u64) -> Result<()> {
         amount
     )?;
 
-    msg!("Withdrew {} lamports from Vault", amount);
+    let house = &mut ctx.accounts.house;
+    house.balance = house.balance.saturating_sub(amount);
+
+    msg!("Withdrew {} lamports from vault", amount);
 
     Ok(())
 }

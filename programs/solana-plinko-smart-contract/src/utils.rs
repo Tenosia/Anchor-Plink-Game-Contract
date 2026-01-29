@@ -6,7 +6,7 @@ pub fn sol_transfer_with_signer<'a>(
     source: AccountInfo<'a>,
     destination: AccountInfo<'a>,
     system_program: AccountInfo<'a>,
-    signers: &[&[&[u8]]; 1],
+    signers: &[&[&[u8]]],
     amount: u64
 ) -> Result<()> {
     let ix = solana_program::system_instruction::transfer(source.key, destination.key, amount);

@@ -156,7 +156,7 @@ describe("Initialize", async () => {
 
     try {
       const ix = await program.methods
-        .setPayout(payouts, weights)
+        .setPayout(weights, payouts)
         .accounts({
           authority: authority.publicKey,
         })
@@ -394,10 +394,17 @@ describe("Initialize", async () => {
   });
 
   it("Withdraw from vault pda to admin wallet", async () => {
+    const [vaultPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vaultseed")],
+      program.programId
+    );
     const ix = await program.methods
-      .withdrawFromVault(BN[10_000])
+      .withdrawFromVault(new BN(10_000))
       .accounts({
+        plinkoStatus: plinkoStatusPda,
+        house: housePda,
         authority: authority.publicKey,
+        vault: vaultPda,
       })
       .instruction();
 

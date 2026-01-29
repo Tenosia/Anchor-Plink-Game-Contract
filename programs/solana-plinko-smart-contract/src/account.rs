@@ -10,9 +10,9 @@ pub enum Status {
     Finished,
 }
 
-impl<> Default for Status {
+impl Default for Status {
     fn default() -> Self {
-        return Status::Waiting;
+        Status::Waiting
     }
 }
 
@@ -95,29 +95,29 @@ impl PlinkoStatus {
         output
     }
 
-    pub fn max_bucket_value(&self) -> Result<u8> {
+    pub fn max_bucket_value(&self) -> Result<u64> {
         if self.bucket_weights.is_empty() {
             return Ok(0);
         }
-        Ok(self.bucket_weights[self.bucket_weights.len() - 1] as u8)
+        Ok(*self.bucket_weights.last().unwrap())
     }
 
     pub fn get_bucket_index(&self, random: u16) -> Result<u8> {
-        let max_bucket_val = self.max_bucket_value()? as u16;
-        if max_bucket_val == 0 {
+        let total_weight = self.max_bucket_value()?;
+        if total_weight == 0 {
             return Err(PlinkoError::InvalidBucketIndex.into());
         }
 
-        let random_mod = random % max_bucket_val;
         let len = self.bucket_weights.len();
+        let value = (random as u64 * total_weight) / 65536;
 
         for i in 0..len {
-            if random_mod < (self.bucket_weights[i] as u16) {
+            if value < self.bucket_weights[i] {
                 return Ok(i as u8);
             }
         }
 
-        Ok(len as u8)
+        Ok((len - 1) as u8)
     }
 
     pub fn get_payout_amount(&self, bet_amount: u64, bucket_index: u8) -> Result<u64> {

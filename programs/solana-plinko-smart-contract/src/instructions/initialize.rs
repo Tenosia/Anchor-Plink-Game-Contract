@@ -31,7 +31,7 @@ pub fn handler(
     min_buy_in: u64,
     max_balls: u8
 ) -> Result<()> {
-    require!(platform_fee <= 300, PlinkoError::PlatformFeeTooHigh); // Max 3%
+    require!(platform_fee <= 500, PlinkoError::PlatformFeeTooHigh); // Max 5%
     require!(max_balls <= 60, PlinkoError::MaxBallsTooHigh); // Max 60 balls
     require!(min_buy_in > 0, PlinkoError::InvalidValue);
 

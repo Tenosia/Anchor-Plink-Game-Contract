@@ -70,7 +70,6 @@ pub fn handler(
 
     let mut total_payout = 0u64;
     let mut buckets = Vec::new();
-    let house_bump = ctx.bumps.house;
 
     let ball_amount: u8 = game.num_balls;
     let rand_acc = crate::misc::get_account_data(&ctx.accounts.random)?;
@@ -102,31 +101,17 @@ pub fn handler(
     if total_payout >= game.amount_for_house {
         require!(house.balance >= total_payout, PlinkoError::InsufficientFunds);
 
-        if house.balance < total_payout {
-            sol_transfer_with_signer(
-                ctx.accounts.vault.to_account_info().clone(),
-                ctx.accounts.player.to_account_info(),
-                ctx.accounts.system_program.to_account_info(),
-                &[&[b"vaultseed", &[vault_bump]]],
-                game.bet_amount
-            )?;
+        sol_transfer_with_signer(
+            ctx.accounts.vault.to_account_info().clone(),
+            ctx.accounts.player.to_account_info(),
+            ctx.accounts.system_program.to_account_info(),
+            &[&[b"vaultseed", &[vault_bump]]],
+            total_payout
+        )?;
 
-            house.balance -= game.bet_amount - game.amount_for_house;
-
-            msg!("Invalid bet amount!");
-        } else {
-            sol_transfer_with_signer(
-                ctx.accounts.vault.to_account_info().clone(),
-                ctx.accounts.player.to_account_info(),
-                ctx.accounts.system_program.to_account_info(),
-                &[&[b"vaultseed", &[vault_bump]]],
-                total_payout
-            )?;
-
-            house.total_payout += game.amount_for_house;
-            house.balance -= total_payout;
-            msg!("🎉 Congratulation! Player got the reward!");
-        }
+        house.total_payout += game.amount_for_house;
+        house.balance -= total_payout;
+        msg!("Player won. Payout transferred.");
     } else {
         let remaining = game.amount_for_house - total_payout;
 
@@ -138,9 +123,8 @@ pub fn handler(
             total_payout
         )?;
 
-        // Track what stays in house
         house.balance += remaining;
-        msg!("🥺 Sorry, better luck next time.");
+        msg!("Game ended. House retained remaining balance.");
     }
 
     house.pending_request = house.pending_request.saturating_sub(1);
