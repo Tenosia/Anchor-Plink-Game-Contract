@@ -19,12 +19,20 @@ import {
   randomnessAccountAddress,
   RANDOMNESS_ACCOUNT_SEED,
 } from "@orao-network/solana-vrf";
-let cluster = "devnet";
+const cluster = process.env.ANCHOR_PROVIDER_URL?.includes("localhost")
+  ? "localnet"
+  : process.env.CLUSTER ?? "devnet";
 
 const connection =
-  cluster == "localnet"
+  cluster === "localnet"
     ? new Connection("http://localhost:8899", "confirmed")
     : new Connection("https://api.devnet.solana.com", "confirmed");
+
+async function airdropIfLocalnet(pubkey: PublicKey) {
+  if (cluster !== "localnet") return;
+  const sig = await connection.requestAirdrop(pubkey, 2 * LAMPORTS_PER_SOL);
+  await connection.confirmTransaction(sig);
+}
 
 const provider = anchor.AnchorProvider.env();
 anchor.setProvider(provider);
@@ -69,49 +77,51 @@ console.log("👤 Player Public Key:", player.publicKey.toBase58());
 
 const vrf = new Orao(provider);
 
-describe("Initialize", async () => {
+describe("Plinko flow (initialize, set payout, lock odds, play, fulfill, withdraw)", () => {
   let plinkoStatusPda: PublicKey;
   let housePda: PublicKey;
 
-  [plinkoStatusPda] = await PublicKey.findProgramAddressSync(
-    [Buffer.from("plinko_status")],
-    program.programId
-  );
-  [housePda] = await PublicKey.findProgramAddressSync(
-    [Buffer.from("house")],
-    program.programId
-  );
+  before(async () => {
+    await airdropIfLocalnet(authority.publicKey);
+    await airdropIfLocalnet(feeTreasury.publicKey);
+    await airdropIfLocalnet(player.publicKey);
+  });
 
-  console.log("🚀 ~ describe ~ plinkoStatusPda:", plinkoStatusPda);
-  console.log("🚀 ~ describe ~ housePda:", housePda);
+  before(async () => {
+    [plinkoStatusPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("plinko_status")],
+      program.programId
+    );
+    [housePda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("house")],
+      program.programId
+    );
+  });
 
   it("should initialize the contract", async () => {
-    try {
-      const ix = await program.methods
-        .initialize(
-          new BN(300), // platformFee (u64)
-          new BN(100_000_000), // minBuyIn (u64)
-          60 // maxBalls (u8)
-        )
-        .accounts({
-          authority: authority.publicKey,
-          feeTreasury: feeTreasury.publicKey,
-        })
-        .instruction();
+    const ix = await program.methods
+      .initialize(
+        new BN(300), // platformFee (u64) = 3%
+        new BN(100_000_000), // minBuyIn (u64) = 0.1 SOL
+        60 // maxBalls (u8)
+      )
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        house: housePda,
+        authority: authority.publicKey,
+        feeTreasury: feeTreasury.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .instruction();
 
-      const tx = new Transaction().add(ix);
-      tx.feePayer = authority.publicKey;
-      tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
-      tx.sign(authority);
+    const tx = new Transaction().add(ix);
+    tx.feePayer = authority.publicKey;
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
+    tx.sign(authority);
 
-      console.log(await connection.simulateTransaction(tx));
-
-      const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
-
-      console.log("✅ Success! Initialize transaction signature:", sig);
-    } catch (err) {
-      console.log("Initialize Error: ", err.message);
-    }
+    const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
+    expect(sig).to.be.a("string");
+    console.log("✅ Success! Initialize transaction signature:", sig);
 
     const plinko_status = await program.account.plinkoStatus.fetch(
       plinkoStatusPda
@@ -151,28 +161,23 @@ describe("Initialize", async () => {
     const weights = [1, 2, 3, 5, 8, 12, 16, 19, 21, 22, 23].map(
       (n) => new BN(n)
     );
-    console.log("🚀 ~ it ~ payouts:", payouts);
-    console.log("🚀 ~ it ~ weights:", weights);
 
-    try {
-      const ix = await program.methods
-        .setPayout(weights, payouts)
-        .accounts({
-          authority: authority.publicKey,
-        })
-        .instruction();
+    const ix = await program.methods
+      .setPayout(weights, payouts)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .instruction();
 
-      const tx = new Transaction().add(ix);
-      tx.feePayer = authority.publicKey;
-      tx.recentBlockhash = (await connection.getRecentBlockhash()).blockhash;
-      tx.sign(authority);
-      console.log(await connection.simulateTransaction(tx));
+    const tx = new Transaction().add(ix);
+    tx.feePayer = authority.publicKey;
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
+    tx.sign(authority);
 
-      const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
-      console.log("✅ Set Payout Transaction signature:", sig);
-    } catch (err) {
-      console.log("Set Payout Error: ", err.message);
-    }
+    const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
+    expect(sig).to.be.a("string");
+    console.log("✅ Set Payout Transaction signature:", sig);
     const plinko_status = await program.account.plinkoStatus.fetch(
       plinkoStatusPda
     );
@@ -191,16 +196,18 @@ describe("Initialize", async () => {
     const ix = await program.methods
       .lockOdds()
       .accounts({
+        plinkoStatus: plinkoStatusPda,
         authority: authority.publicKey,
       })
       .instruction();
 
     const tx = new Transaction().add(ix);
     tx.feePayer = authority.publicKey;
-    tx.recentBlockhash = (await connection.getRecentBlockhash()).blockhash;
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
     tx.sign(authority);
 
     const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
+    expect(sig).to.be.a("string");
     console.log("✅ Lock Odds Transaction signature: ", sig);
     console.log("🚫 No further changes to payouts allowed!");
 
@@ -249,35 +256,31 @@ describe("Initialize", async () => {
 
     console.log("seed:", bs58.encode(forceBytes));
     console.log("randomPda (JS):", randomPda.toBase58());
-    try {
-      const tx = await program.methods
-        .playGame([...forceBytes], gameId, numBalls, betBn)
-        .accountsStrict({
-          plinkoStatus: plinkoStatusPda,
-          game: gamePda,
-          house: housePda,
-          userStats: userStatsPda,
-          vault: vaultPda,
-          player: player.publicKey,
-          treasury: treasury,
-          random: randomPda,
-          config: configPda,
-          vrf: vrf.programId,
-          feeTreasury: feeTreasury.publicKey,
-          systemProgram: anchor.web3.SystemProgram.programId,
-        })
-        .signers([player])
-        .rpc();
+    const tx = await program.methods
+      .playGame([...forceBytes], gameId, numBalls, betBn)
+      .accountsStrict({
+        plinkoStatus: plinkoStatusPda,
+        game: gamePda,
+        house: housePda,
+        userStats: userStatsPda,
+        vault: vaultPda,
+        player: player.publicKey,
+        treasury: treasury,
+        random: randomPda,
+        config: configPda,
+        vrf: vrf.programId,
+        feeTreasury: feeTreasury.publicKey,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .signers([player])
+      .rpc();
 
-      console.log("PlayGame + VRF tx:", tx);
+    expect(tx).to.be.a("string");
+    console.log("PlayGame + VRF tx:", tx);
 
-      const { randomness } = await vrf.waitFulfilled(forceBytes);
-      console.log("Your plinko randomness:", randomness);
-
-      console.log("✅ playGame transaction signature:", tx);
-    } catch (err) {
-      console.log("Play Game error: ", err.message);
-    }
+    const { randomness } = await vrf.waitFulfilled(forceBytes);
+    expect(randomness).to.not.be.undefined;
+    console.log("Your plinko randomness:", randomness);
 
     const game = await program.account.game.fetch(gamePda);
 
@@ -342,31 +345,28 @@ describe("Initialize", async () => {
     const requestId = new BN(game.requestId);
     console.log("Request ID:", requestId.toString());
     console.log("Player Public Key: ", player.publicKey);
-    try {
-      const ix = await program.methods
-        .fulfillRandomWords([...forceBytes], gameId, requestId)
-        .accountsStrict({
-          player: player.publicKey,
-          game: gamePda,
-          house: housePda,
-          plinkoStatus: plinkoStatusPda,
-          vault: vaultPda,
-          random: randomPda,
-          systemProgram: SystemProgram.programId,
-          userStats: userStatsPda,
-        })
-        .instruction();
+    const ix = await program.methods
+      .fulfillRandomWords([...forceBytes], gameId, requestId)
+      .accountsStrict({
+        player: player.publicKey,
+        game: gamePda,
+        house: housePda,
+        plinkoStatus: plinkoStatusPda,
+        vault: vaultPda,
+        random: randomPda,
+        systemProgram: SystemProgram.programId,
+        userStats: userStatsPda,
+      })
+      .instruction();
 
-      const tx = new Transaction().add(ix);
-      tx.feePayer = player.publicKey;
-      tx.recentBlockhash = (await connection.getRecentBlockhash()).blockhash;
-      tx.sign(player);
-      const sig = await sendAndConfirmTransaction(connection, tx, [player]);
+    const tx = new Transaction().add(ix);
+    tx.feePayer = player.publicKey;
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
+    tx.sign(player);
+    const sig = await sendAndConfirmTransaction(connection, tx, [player]);
 
-      console.log("✅ Fulfill Random Words transaction signature:", sig);
-    } catch (err) {
-      console.log("Fulfill random words error: ", err.message);
-    }
+    expect(sig).to.be.a("string");
+    console.log("✅ Fulfill Random Words transaction signature:", sig);
 
     const plinko_status = await program.account.plinkoStatus.fetch(
       plinkoStatusPda
@@ -382,15 +382,17 @@ describe("Initialize", async () => {
     console.log("House pending request: ", house.pendingRequest);
     console.log("Current House balance: ", house.balance.toString());
 
-    console.log("Game has ended: ", game.hasEnded);
+    const gameAfterFulfill = await program.account.game.fetch(gamePda);
+    expect(gameAfterFulfill.hasEnded).to.be.true;
+    console.log("Game has ended: ", gameAfterFulfill.hasEnded);
 
     const user_stats = await program.account.userStats.fetch(userStatsPda);
     console.log("User total won: ", user_stats.totalWon.toNumber());
-    console.log("User's TotalGame Count: ", user_stats.totalGames.toNumber()),
-      console.log(
-        "User's GameIds: ",
-        user_stats.gameIds.map((g) => g.toString())
-      );
+    console.log("User's TotalGame Count: ", user_stats.totalGames.toNumber());
+    console.log(
+      "User's GameIds: ",
+      user_stats.gameIds.map((g) => g.toString())
+    );
   });
 
   it("Withdraw from vault pda to admin wallet", async () => {
@@ -405,16 +407,102 @@ describe("Initialize", async () => {
         house: housePda,
         authority: authority.publicKey,
         vault: vaultPda,
+        systemProgram: SystemProgram.programId,
       })
       .instruction();
 
     const tx = new Transaction().add(ix);
     tx.feePayer = authority.publicKey;
-    tx.recentBlockhash = (await connection.getRecentBlockhash()).blockhash;
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
     tx.sign(authority);
     const sig = await sendAndConfirmTransaction(connection, tx, [authority]);
 
+    expect(sig).to.be.a("string");
     console.log("✅ Success! Withdraw fees transaction sig: ", sig);
+  });
+});
+
+describe("Admin settings (set_platform_fee, set_min_buy_in, set_max_balls, set_paused)", () => {
+  let plinkoStatusPda: PublicKey;
+  let housePda: PublicKey;
+
+  before(async () => {
+    [plinkoStatusPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("plinko_status")],
+      program.programId
+    );
+    [housePda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("house")],
+      program.programId
+    );
+  });
+
+  it("should set platform fee", async () => {
+    const newFee = new BN(250); // 2.5%
+    const sig = await program.methods
+      .setPlatformFee(newFee)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .rpc();
+
+    expect(sig).to.be.a("string");
+    const status = await program.account.plinkoStatus.fetch(plinkoStatusPda);
+    expect(status.platformFee.toString()).to.equal("250");
+  });
+
+  it("should set min buy-in", async () => {
+    const newMinBuyIn = new BN(50_000_000); // 0.05 SOL
+    const sig = await program.methods
+      .setMinBuyIn(newMinBuyIn)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .rpc();
+
+    expect(sig).to.be.a("string");
+    const status = await program.account.plinkoStatus.fetch(plinkoStatusPda);
+    expect(status.minBuyIn.toString()).to.equal("50000000");
+  });
+
+  it("should set max balls", async () => {
+    const newMaxBalls = 30;
+    const sig = await program.methods
+      .setMaxBalls(newMaxBalls)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .rpc();
+
+    expect(sig).to.be.a("string");
+    const status = await program.account.plinkoStatus.fetch(plinkoStatusPda);
+    expect(status.maxBalls).to.equal(30);
+  });
+
+  it("should set paused", async () => {
+    const sig = await program.methods
+      .setPaused(true)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .rpc();
+
+    expect(sig).to.be.a("string");
+    const status = await program.account.plinkoStatus.fetch(plinkoStatusPda);
+    expect(status.paused).to.be.true;
+
+    // Unpause so other tests can run if needed
+    await program.methods
+      .setPaused(false)
+      .accounts({
+        plinkoStatus: plinkoStatusPda,
+        authority: authority.publicKey,
+      })
+      .rpc();
   });
 });
 
